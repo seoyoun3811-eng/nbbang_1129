@@ -184,7 +184,7 @@ class _MenuSearchScreenState extends State<MenuSearchScreen> {
     // 가게 이름을 빼먹었으면 물어봄 (가게마다 가격이 달라서)
     if (result.store == null) {
       final savedNames =
-          (await MenuBook.loadAll()).map((m) => m.store).toList();
+      (await MenuBook.loadAll()).map((m) => m.store).toList();
       if (!mounted) return;
       final store = await _askStore(query, savedNames);
       if (!mounted) return;
@@ -330,7 +330,7 @@ class _MenuSearchScreenState extends State<MenuSearchScreen> {
           title: Text('선택 안 한 메뉴 $missing개'),
           content: const Text(
               '사이즈나 ICE/HOT을 고르지 않은 메뉴가 있어요.\n'
-              '가장 작은 사이즈, 첫 번째 온도로 담을까요?'),
+                  '가장 작은 사이즈, 첫 번째 온도로 담을까요?'),
           actions: [
             TextButton(
                 onPressed: () => Navigator.pop(context, false),
@@ -398,7 +398,7 @@ class _MenuSearchScreenState extends State<MenuSearchScreen> {
                   const SizedBox(height: 8),
                   Text(
                     '예: "스타벅스 아이스 아메리카노 2잔이랑 카페라떼 하나"\n'
-                    '다시 검색하면 결과가 새로 바뀌어요.',
+                        '다시 검색하면 결과가 새로 바뀌어요.',
                     style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
                   ),
                   const SizedBox(height: 16),
@@ -494,7 +494,7 @@ class _MenuSearchScreenState extends State<MenuSearchScreen> {
               if (_fromSaved)
                 Container(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
                     color: Colors.green.shade50,
                     borderRadius: BorderRadius.circular(8),
@@ -593,8 +593,8 @@ class _MenuSearchScreenState extends State<MenuSearchScreen> {
                       f.needsTemp && f.needsSize
                           ? 'ICE/HOT과 사이즈(옵션)를 골라 주세요'
                           : f.needsTemp
-                              ? 'ICE/HOT을 골라 주세요'
-                              : '사이즈(옵션)를 골라 주세요',
+                          ? 'ICE/HOT을 골라 주세요'
+                          : '사이즈(옵션)를 골라 주세요',
                       style: TextStyle(
                           fontSize: 12, color: primary.withOpacity(0.9)),
                     ),
@@ -623,7 +623,7 @@ class _MenuSearchScreenState extends State<MenuSearchScreen> {
             const Spacer(),
             Text('${won(sum)}원',
                 style:
-                    const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
           ]),
           const SizedBox(height: 8),
           SizedBox(
@@ -637,7 +637,7 @@ class _MenuSearchScreenState extends State<MenuSearchScreen> {
               ),
               child: const Text('간이 영수증으로',
                   style:
-                      TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
             ),
           ),
         ],

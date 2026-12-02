@@ -274,7 +274,7 @@ class _PeopleScreenState extends State<PeopleScreen> {
                                 child: _buildMemberRow(
                                   m,
                                   selected.contains(m),
-                                      () => setSheet(() {
+                                  () => setSheet(() {
                                     if (!selected.remove(m)) selected.add(m);
                                   }),
                                 ),
@@ -822,7 +822,7 @@ class _PeopleScreenState extends State<PeopleScreen> {
               const SizedBox(height: 6),
               Text('멤버 ${g.members.length}명',
                   style:
-                  const TextStyle(fontSize: 13, color: AppColors.subText)),
+                      const TextStyle(fontSize: 13, color: AppColors.subText)),
             ],
           ),
         ),
@@ -846,7 +846,7 @@ class _PeopleScreenState extends State<PeopleScreen> {
               hintText: '참여자 이름 입력',
               counterText: '',
               contentPadding:
-              EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+                  EdgeInsets.symmetric(horizontal: 16, vertical: 16),
             ),
           ),
         ),
@@ -953,17 +953,17 @@ class _PeopleScreenState extends State<PeopleScreen> {
           onPressed: enabled ? _goNext : null,
           child: enabled
               ? Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('${_people.length}명으로 정산하기',
-                  style: const TextStyle(
-                      fontSize: 16, fontWeight: FontWeight.bold)),
-              const SizedBox(width: 6),
-              const Icon(Icons.arrow_forward, size: 18),
-            ],
-          )
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('${_people.length}명으로 정산하기',
+                        style: const TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.bold)),
+                    const SizedBox(width: 6),
+                    const Icon(Icons.arrow_forward, size: 18),
+                  ],
+                )
               : const Text('함께할 사람을 추가해 주세요',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
         ),
       ),
     );

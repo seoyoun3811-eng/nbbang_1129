@@ -47,7 +47,7 @@ class GeminiReceiptReader {
   static Future<ReceiptParseResult> read(String imagePath) async {
     final bytes = await File(imagePath).readAsBytes();
     final mime =
-        imagePath.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
+    imagePath.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
 
     final text = await askJson(
       [TextPart(_prompt), InlineDataPart(mime, bytes)],
@@ -59,9 +59,9 @@ class GeminiReceiptReader {
   /// Gemini에 요청해서 JSON 글자를 받아옴 (영수증 읽기, 메뉴 검색 공용)
   /// 모델이 없거나 timeout 안에 응답이 없으면 modelNames의 다음 모델로 넘어감
   static Future<String> askJson(
-    List<Part> parts, {
-    Duration timeout = const Duration(seconds: 40),
-  }) async {
+      List<Part> parts, {
+        Duration timeout = const Duration(seconds: 40),
+      }) async {
     final failures = <String>[]; // 모델별 실패 이유 (전부 실패하면 같이 보여줌)
     for (final name in modelNames) {
       final watch = Stopwatch()..start();
