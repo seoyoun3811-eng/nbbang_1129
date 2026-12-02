@@ -36,7 +36,7 @@ class _Row {
   _Row(this.item)
       : name = TextEditingController(text: item.name),
         price =
-        TextEditingController(text: item.price == 0 ? '' : '${item.price}'),
+            TextEditingController(text: item.price == 0 ? '' : '${item.price}'),
         qty = TextEditingController(text: '${item.qty}');
 
   void dispose() {
@@ -162,7 +162,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
                   padding: EdgeInsets.fromLTRB(20, 0, 20, 4),
                   child: Text('누가 먹었나요?',
                       style:
-                      TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                          TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                 ),
                 CheckboxListTile(
                   value: item.assignedAll,
@@ -314,8 +314,8 @@ class _ItemsScreenState extends State<ItemsScreen> {
           title: const Text('금액이 달라요'),
           content: Text(
             '상품 합계 ${won(sum)}원\n결제금액 ${won(payTotal!)}원\n\n'
-                '결제금액 기준으로 하면 각자 몫을 비율대로 맞춰서, '
-                '다 합치면 실제 결제한 금액과 같아져요.',
+            '결제금액 기준으로 하면 각자 몫을 비율대로 맞춰서, '
+            '다 합치면 실제 결제한 금액과 같아져요.',
           ),
           actions: [
             TextButton(
@@ -396,11 +396,11 @@ class _ItemsScreenState extends State<ItemsScreen> {
   }
 
   InputDecoration _plain(String hint) => InputDecoration(
-    hintText: hint,
-    isDense: true,
-    border: InputBorder.none,
-    contentPadding: const EdgeInsets.symmetric(vertical: 4),
-  );
+        hintText: hint,
+        isDense: true,
+        border: InputBorder.none,
+        contentPadding: const EdgeInsets.symmetric(vertical: 4),
+      );
 
   /// 맨 위 안내 (예: 메뉴 검색 가격은 AI 예상값)
   Widget _buildNotice() {
@@ -447,7 +447,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
                 bottom: 8,
                 child: Container(
                   padding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                   decoration: BoxDecoration(
                     color: Colors.black54,
                     borderRadius: BorderRadius.circular(8),
@@ -489,7 +489,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
                 controller: _storeController,
                 decoration: _plain('상호명'),
                 style:
-                const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                    const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
               ),
             ),
           ]),
@@ -560,7 +560,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
                             ? primary.withOpacity(0.5)
                             : Colors.grey.shade400),
                     padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                     minimumSize: const Size(0, 34),
                   ),
                 ),
@@ -632,7 +632,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
         style: OutlinedButton.styleFrom(
           minimumSize: const Size(double.infinity, 46),
           shape:
-          RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         ),
       ),
     );
@@ -660,7 +660,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
               decoration: _plain('비우면 상품 합계로 계산').copyWith(suffixText: '원'),
               style:
-              const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
               onChanged: (_) => setState(() {}),
             ),
           ),
@@ -725,7 +725,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
               ),
               child: const Text('완료',
                   style:
-                  TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                      TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
             ),
           ),
         ],

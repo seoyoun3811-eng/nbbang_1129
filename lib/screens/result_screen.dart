@@ -4,6 +4,7 @@ import 'package:share_plus/share_plus.dart';
 import '../models/settle_item.dart';
 import '../services/app_prefs.dart';
 import '../services/settlement.dart';
+import '../theme.dart';
 import '../utils/format.dart';
 import 'people_screen.dart' show kMe;
 
@@ -30,30 +31,42 @@ class ResultScreen extends StatefulWidget {
 
 class _ResultScreenState extends State<ResultScreen> {
   late String _payer; // 결제한 사람 (받을 사람)
-  int _roundUnit = 10; // 올림 단위: 1(그대로) / 10 / 100
   final _accountController = TextEditingController();
+  final _kakaoController = TextEditingController();
   final Set<String> _sentTo = {}; // 보내기 완료 표시
 
   @override
   void initState() {
     super.initState();
     _payer = widget.people.contains(kMe) ? kMe : widget.people.first;
-    AppPrefs.loadAccount().then((v) {
-      if (!mounted || v.isEmpty) return;
-      setState(() => _accountController.text = v);
+    _loadSaved();
+  }
+
+  /// 저장해 둔 계좌, 송금 링크 불러오기
+  Future<void> _loadSaved() async {
+    final account = await AppPrefs.loadAccount();
+    final kakao = await AppPrefs.loadKakaoLink();
+    if (!mounted) return;
+    setState(() {
+      _accountController.text = account;
+      _kakaoController.text = kakao;
     });
   }
 
   @override
   void dispose() {
     _accountController.dispose();
+    _kakaoController.dispose();
     super.dispose();
   }
+
+  /// 계좌와 송금 링크는 "나"의 정보라서, 내가 결제했을 때만 메시지에 넣음
+  bool get _iPaid => _payer == kMe;
 
   SettlementResult get _result => Settlement.split(
         items: widget.items,
         people: widget.people,
-        roundUnit: _roundUnit,
+        roundUnit: 1, // 1원 단위로만 계산 (올림 옵션 없음)
         paymentTotal: widget.paymentTotal,
       );
 
@@ -66,8 +79,12 @@ class _ResultScreenState extends State<ResultScreen> {
     if (widget.datetime != null) b.write(' (${widget.datetime})');
     b.write('\n$name님 금액: ${won(amount)}원');
     b.write('\n(총 ${won(_result.baseTotal)}원 · 결제 $_payer)');
-    final account = _accountController.text.trim();
-    if (account.isNotEmpty) b.write('\n입금: $account');
+    if (_iPaid) {
+      final account = _accountController.text.trim();
+      if (account.isNotEmpty) b.write('\n입금: $account');
+      final kakao = PayLinks.kakao(_kakaoController.text);
+      if (kakao != null) b.write('\n카카오페이로 보내기: $kakao');
+    }
     return b.toString();
   }
 
@@ -253,33 +270,11 @@ class _ResultScreenState extends State<ResultScreen> {
               ),
             ],
           ),
-          Row(
-            children: [
-              const Text('원 단위'),
-              const Spacer(),
-              SegmentedButton<int>(
-                segments: const [
-                  ButtonSegment(value: 1, label: Text('그대로')),
-                  ButtonSegment(value: 10, label: Text('10원')),
-                  ButtonSegment(value: 100, label: Text('100원')),
-                ],
-                selected: {_roundUnit},
-                showSelectedIcon: false,
-                style: ButtonStyle(
-                  visualDensity: VisualDensity.compact,
-                  textStyle: WidgetStatePropertyAll(
-                      const TextStyle(fontSize: 12)),
-                ),
-                onSelectionChanged: (s) =>
-                    setState(() => _roundUnit = s.first),
-              ),
-            ],
-          ),
           if (res.diff > 0)
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Text(
-                '올림 때문에 합계보다 ${won(res.diff)}원 많아져요',
+                '원 아래로는 나눌 수 없어서 합계보다 ${won(res.diff)}원 많아져요',
                 style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
               ),
             ),
@@ -300,13 +295,7 @@ class _ResultScreenState extends State<ResultScreen> {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       child: ListTile(
         onTap: () => _showDetail(name), // 탭하면 내역 보기
-        leading: CircleAvatar(
-          backgroundColor: isPayer
-              ? Theme.of(context).colorScheme.primary
-              : Theme.of(context).colorScheme.primaryContainer,
-          foregroundColor: isPayer ? Colors.white : null,
-          child: Text(name.characters.first),
-        ),
+        leading: PersonAvatar(name: name, isMe: isPayer),
         title: Row(
           children: [
             Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -350,16 +339,88 @@ class _ResultScreenState extends State<ResultScreen> {
     );
   }
 
+  /// 받을 정보: 계좌 + 송금 링크 (한 번 입력하면 다음에도 자동 입력)
   Widget _buildAccountField() {
-    return TextField(
-      controller: _accountController,
-      decoration: const InputDecoration(
-        labelText: '입금 계좌 (메시지에 함께 보내져요)',
-        hintText: '예: ○○은행 123-456-789 홍길동',
-        border: OutlineInputBorder(),
-        prefixIcon: Icon(Icons.account_balance),
+    final kakaoOk = _kakaoController.text.trim().isEmpty ||
+        PayLinks.kakao(_kakaoController.text) != null;
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
       ),
-      onChanged: (v) => AppPrefs.saveAccount(v.trim()), // 다음에도 자동 입력
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('받을 정보',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 4),
+          Text(
+            _iPaid
+                ? '메시지에 함께 보내져요. 한 번 입력하면 다음에도 자동으로 들어가요.'
+                : '결제자가 "$_payer"이라서 내 계좌와 송금 링크는 메시지에 넣지 않아요.',
+            style: TextStyle(
+                fontSize: 12,
+                color: _iPaid ? Colors.grey.shade600 : Colors.orange),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _accountController,
+            decoration: const InputDecoration(
+              labelText: '입금 계좌',
+              hintText: '예: ○○은행 123-456-789 홍길동',
+              border: OutlineInputBorder(),
+              prefixIcon: Icon(Icons.account_balance),
+            ),
+            onChanged: (v) => AppPrefs.saveAccount(v.trim()),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _kakaoController,
+            decoration: InputDecoration(
+              labelText: '카카오페이 송금 링크 (선택)',
+              hintText: 'https://qr.kakaopay.com/...',
+              border: const OutlineInputBorder(),
+              prefixIcon: const Icon(Icons.link),
+              errorText: kakaoOk ? null : '카카오페이 송금코드 링크가 아니에요',
+            ),
+            onChanged: (v) {
+              setState(() {});
+              AppPrefs.saveKakaoLink(v.trim());
+            },
+          ),
+          const SizedBox(height: 4),
+          TextButton.icon(
+            onPressed: _showLinkHelp,
+            icon: const Icon(Icons.help_outline, size: 18),
+            label: const Text('카카오페이 송금 링크는 어디서 받나요?'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showLinkHelp() {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('카카오페이 송금 링크'),
+        content: const SingleChildScrollView(
+          child: Text(
+            '카카오톡의 카카오페이 메뉴에서 내 송금코드를 열고 링크를 복사해 붙여넣어요. '
+            '(메뉴 위치는 카카오톡 버전에 따라 다를 수 있어요)\n\n'
+            '친구가 메시지 속 링크를 누르면 송금 화면이 열려요. '
+            '금액은 메시지에 적힌 대로 직접 입력해요.',
+            style: TextStyle(height: 1.5),
+          ),
+        ),
+        actions: [
+          FilledButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('확인')),
+        ],
+      ),
     );
   }
 

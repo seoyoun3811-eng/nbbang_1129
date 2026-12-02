@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -10,14 +11,16 @@ import 'receipt_ocr.dart' show ReceiptParseResult;
 /// Gemini(Firebase AI Logic)로 영수증 사진을 읽어서 간이 영수증 데이터로 만드는 클래스
 class GeminiReceiptReader {
   /// 시도할 모델 이름 (앞에서부터 차례로 시도)
-  /// Gemini 모델 이름은 자주 바뀌어서, 하나가 없어져도 다음 것으로 넘어가게 함.
-  /// 'gemini-flash-latest'는 항상 최신 Flash 모델을 가리키는 별칭.
-  /// 모두 실패하면 Firebase 콘솔 → AI Logic에서 쓸 수 있는 Flash 모델 이름을 확인해서
-  /// 이 목록 맨 앞에 추가하면 됨 ('preview'가 붙은 모델은 유료일 수 있어서 피함)
+  /// Gemini 모델 이름은 자주 바뀌어서, 하나가 안 되면 다음 것으로 넘어가게 함.
+  /// - gemini-flash-lite-latest: 항상 최신 Flash-Lite 모델을 가리키는 별칭.
+  ///   실제로 재 보니 약 3초로 가장 빨라서 맨 앞에 둠
+  /// - gemini-3.8-flash / gemini-flash-latest: 더 무거운 모델 (60초 넘게 걸린 적 있음)
+  /// 모두 실패하면 오류 창에 나온 안내 모델 이름을 이 목록에 추가하면 됨
+  /// ('preview'가 붙은 모델은 유료일 수 있어서 피함)
   static const modelNames = [
+    'gemini-flash-lite-latest',
+    'gemini-3.8-flash',
     'gemini-flash-latest',
-    'gemini-2.5-flash',
-    'gemini-2.5-flash-lite',
   ];
 
   static const _prompt = '''
@@ -44,20 +47,24 @@ class GeminiReceiptReader {
   static Future<ReceiptParseResult> read(String imagePath) async {
     final bytes = await File(imagePath).readAsBytes();
     final mime =
-    imagePath.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
+        imagePath.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
 
-    final text = await askJson([
-      TextPart(_prompt),
-      InlineDataPart(mime, bytes),
-    ]);
+    final text = await askJson(
+      [TextPart(_prompt), InlineDataPart(mime, bytes)],
+      timeout: const Duration(seconds: 60), // 사진은 조금 더 기다림
+    );
     return parseResultJson(text);
   }
 
   /// Gemini에 요청해서 JSON 글자를 받아옴 (영수증 읽기, 메뉴 검색 공용)
-  /// 모델이 없으면 modelNames의 다음 모델로 넘어감
-  static Future<String> askJson(List<Part> parts) async {
-    Object? lastError;
+  /// 모델이 없거나 timeout 안에 응답이 없으면 modelNames의 다음 모델로 넘어감
+  static Future<String> askJson(
+    List<Part> parts, {
+    Duration timeout = const Duration(seconds: 40),
+  }) async {
+    final failures = <String>[]; // 모델별 실패 이유 (전부 실패하면 같이 보여줌)
     for (final name in modelNames) {
+      final watch = Stopwatch()..start();
       try {
         final model = FirebaseAI.googleAI().generativeModel(
           model: name,
@@ -67,28 +74,64 @@ class GeminiReceiptReader {
           ),
         );
 
-        final response = await model.generateContent([Content.multi(parts)]);
+        // 응답이 안 오면 무한정 기다리지 않고 멈춤
+        final response = await model
+            .generateContent([Content.multi(parts)])
+            .timeout(timeout);
 
         final text = response.text;
         if (text == null || text.trim().isEmpty) {
           throw Exception('AI 응답이 비어 있어요');
         }
-        debugPrint('Gemini 요청 성공 (모델: $name)');
+        debugPrint('Gemini 요청 성공 (모델: $name, ${watch.elapsedMilliseconds}ms)');
         return text;
       } catch (e) {
-        debugPrint('Gemini 요청 실패 (모델: $name): $e');
-        lastError = e;
-        // 모델이 없거나 지원하지 않는 경우에만 다음 모델로 넘어감
-        final msg = e.toString().toLowerCase();
-        final modelProblem = msg.contains('not found') ||
-            msg.contains('404') ||
-            msg.contains('not supported') ||
-            msg.contains('is not available') ||
-            msg.contains('deprecated');
-        if (!modelProblem) rethrow;
+        debugPrint(
+            'Gemini 요청 실패 (모델: $name, ${watch.elapsedMilliseconds}ms): $e');
+        // 어떤 이유든 다음 모델로 넘어가서 계속 시도
+        failures.add(e is TimeoutException
+            ? '[$name] ${timeout.inSeconds}초 동안 응답 없음 (timeout)'
+            : '[$name] $e');
       }
     }
-    throw lastError ?? Exception('사용할 수 있는 Gemini 모델이 없어요');
+    throw Exception('모든 Gemini 모델이 실패했어요\n\n${failures.join('\n\n')}');
+  }
+
+  /// 오류를 쉬운 말로 설명 (원인 찾기용으로 원문도 같이 보여줌)
+  static String explain(Object e) {
+    final msg = e.toString().toLowerCase();
+    if (msg.contains('no longer available') || msg.contains('not found') ||
+        msg.contains('404')) {
+      return '쓸 수 있는 Gemini 모델을 찾지 못했어요. 오류 내용에 안내된 모델 이름으로 바꿔야 해요.';
+    }
+    if (e is TimeoutException || msg.contains('timeout')) {
+      return 'AI가 제시간에 응답하지 않았어요. 인터넷 연결을 확인하고 다시 해 주세요.';
+    }
+    if (msg.contains('app check') || msg.contains('appcheck')) {
+      return '앱 체크 때문에 막혔어요. Firebase 콘솔에서 AI Logic의 앱 체크 적용을 해제해 주세요.';
+    }
+    if (msg.contains('quota') ||
+        msg.contains('429') ||
+        msg.contains('resource_exhausted') ||
+        msg.contains('rate')) {
+      return '무료 사용량 한도에 걸렸어요. 1~2분 뒤에 다시 해 주세요.';
+    }
+    if (msg.contains('permission') ||
+        msg.contains('403') ||
+        msg.contains('has not been used') ||
+        msg.contains('disabled')) {
+      return 'Firebase 프로젝트에서 Gemini API가 꺼져 있거나 권한이 없어요.';
+    }
+    if (msg.contains('not found') || msg.contains('404')) {
+      return '쓸 수 있는 Gemini 모델을 찾지 못했어요. 모델 이름을 바꿔야 해요.';
+    }
+    if (msg.contains('socket') ||
+        msg.contains('network') ||
+        msg.contains('host') ||
+        msg.contains('connection')) {
+      return '인터넷에 연결되어 있지 않은 것 같아요.';
+    }
+    return 'AI 요청 중 문제가 생겼어요.';
   }
 
   // ───────────── JSON → 결과 ─────────────

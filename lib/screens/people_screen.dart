@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 
 import '../models/favorite_group.dart';
+import '../models/receipt_draft.dart';
+import '../services/me.dart';
 import '../services/favorites_storage.dart';
+import '../theme.dart';
 import 'input_method_screen.dart';
 
 /// 정산하는 본인. 항상 목록에 포함되고 삭제할 수 없음
-const String kMe = '나';
+/// 지금 설정된 내 이름 (기본 '나', 목록에서 탭해서 바꿀 수 있음)
+String get kMe => Me.name;
 
 /// ① 누구랑 정산할지 고르는 화면
 class PeopleScreen extends StatefulWidget {
@@ -87,7 +91,7 @@ class _PeopleScreenState extends State<PeopleScreen> {
     final input = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('그룹 생성'),
+        title: const Text('그룹 만들기'),
         content: TextField(
           controller: nameController,
           autofocus: true,
@@ -116,27 +120,379 @@ class _PeopleScreenState extends State<PeopleScreen> {
     final group = FavoriteGroup(name: name, members: <String>[]);
     setState(() => _groups.add(group));
     await _storage.saveGroups(_groups);
-    _showSnack('"$name" 그룹을 만들었어요. 아래에서 ☆를 눌러 멤버를 넣어 보세요');
+
     return group;
   }
 
-  /// 그룹 칩을 탭하면 그 그룹 멤버를 한 번에 추가
-  void _applyGroup(FavoriteGroup group) {
-    if (group.members.isEmpty) {
-      _showSnack('"${group.name}"에 멤버가 없어요. 아래에서 ☆를 눌러 추가해 주세요');
-      return;
-    }
-    final toAdd = group.members.where((m) => !_people.contains(m)).toList();
-    if (toAdd.isEmpty) {
-      _showSnack('"${group.name}" 멤버가 이미 모두 추가되어 있어요');
-      return;
-    }
-    setState(() => _people.addAll(toAdd));
-    _showSnack('"${group.name}"에서 ${toAdd.length}명을 추가했어요');
-    _scrollToBottom();
+  /// [+ 그룹 만들기]: 만든 뒤 바로 그룹 창 열기 (멤버 추가)
+  Future<void> _createAndOpenGroup() async {
+    final g = await _createGroup();
+    if (g != null && mounted) await _openGroup(g);
   }
 
-  /// 그룹 칩을 길게 누르면 삭제
+  /// 그룹 카드를 누르면: 이번 정산에 참여할 멤버 고르기
+  /// - 처음엔 지금 참여자 목록에 있는 멤버가 선택돼 있음
+  /// - [선택 완료]를 누르면 선택한 멤버는 참여자에 넣고, 선택을 푼 멤버는 뺌
+  Future<void> _openGroup(FavoriteGroup group) async {
+    final selected = group.members.where(_people.contains).toSet();
+
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheet) {
+          final allSelected = group.members.isNotEmpty &&
+              selected.length == group.members.length;
+
+          // 그룹에 새 멤버 넣기 (바로 저장, 이번 정산에도 선택)
+          Future<void> addMember() async {
+            final name = await _askName(
+                title: '그룹에 멤버 추가', hint: '예: 홍길동', action: '추가');
+            if (name == null || name == kMe) return;
+            if (group.members.contains(name)) {
+              setSheet(() => selected.add(name));
+              return;
+            }
+            setSheet(() {
+              group.members.add(name);
+              selected.add(name);
+            });
+            setState(() {});
+            await _storage.saveGroups(_groups);
+          }
+
+          // 그룹에서 멤버 빼기 (왼쪽으로 밀기)
+          Future<void> removeMember(String name) async {
+            setSheet(() {
+              group.members.remove(name);
+              selected.remove(name);
+            });
+            setState(() {});
+            await _storage.saveGroups(_groups);
+          }
+
+          return SafeArea(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.85),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // 그룹 이름 + 그룹 관리
+                    Row(
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: AppColors.secondary,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: const Icon(Icons.groups_outlined,
+                              color: AppColors.primary),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(group.name,
+                                  style: const TextStyle(
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.bold)),
+                              Text('그룹 멤버 ${group.members.length}명',
+                                  style: const TextStyle(
+                                      fontSize: 13, color: AppColors.subText)),
+                            ],
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () =>
+                              Navigator.pop(sheetContext, 'manage'),
+                          child: const Text('그룹 관리'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    const Text('이번 정산에 참여할 사람을 선택해 주세요.',
+                        style: TextStyle(fontSize: 13, color: AppColors.text)),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Text('${selected.length}명 선택',
+                            style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.primary)),
+                        const Spacer(),
+                        if (group.members.isNotEmpty)
+                          TextButton(
+                            onPressed: () => setSheet(() {
+                              if (allSelected) {
+                                selected.clear();
+                              } else {
+                                selected.addAll(group.members);
+                              }
+                            }),
+                            child: Text(allSelected ? '전체 해제' : '전체 선택'),
+                          ),
+                      ],
+                    ),
+
+                    // 멤버 목록 (많으면 스크롤)
+                    if (group.members.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 20),
+                        child: Center(
+                          child: Text('아직 멤버가 없어요. 아래에서 추가해 주세요',
+                              style: TextStyle(color: AppColors.subText)),
+                        ),
+                      )
+                    else
+                      Flexible(
+                        child: ListView(
+                          shrinkWrap: true,
+                          children: [
+                            for (final m in group.members)
+                              Dismissible(
+                                key: ValueKey('${group.name}-$m'),
+                                direction: DismissDirection.endToStart,
+                                background: Container(
+                                  alignment: Alignment.centerRight,
+                                  padding: const EdgeInsets.only(right: 20),
+                                  decoration: BoxDecoration(
+                                    color: Colors.red.shade50,
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: const Icon(Icons.delete_outline,
+                                      color: Colors.red),
+                                ),
+                                onDismissed: (_) => removeMember(m),
+                                child: _buildMemberRow(
+                                  m,
+                                  selected.contains(m),
+                                      () => setSheet(() {
+                                    if (!selected.remove(m)) selected.add(m);
+                                  }),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 12),
+                      child: Divider(height: 1),
+                    ),
+
+                    // 그룹에 멤버 추가
+                    SizedBox(
+                      width: double.infinity,
+                      height: 50,
+                      child: TextButton.icon(
+                        onPressed: addMember,
+                        icon: const Icon(Icons.person_add_alt_outlined,
+                            size: 20),
+                        label: const Text('그룹에 멤버 추가'),
+                        style: TextButton.styleFrom(
+                          backgroundColor: AppColors.iconBox,
+                          foregroundColor: AppColors.primary,
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+
+                    // 선택 완료
+                    SizedBox(
+                      width: double.infinity,
+                      height: 54,
+                      child: FilledButton(
+                        onPressed: () => Navigator.pop(sheetContext, 'done'),
+                        child: Text(
+                          selected.isEmpty
+                              ? '선택 완료'
+                              : '${selected.length}명 선택 완료',
+                          style: const TextStyle(
+                              fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+
+    if (!mounted) return;
+    if (action == 'manage') {
+      await _groupMenu(group);
+      return;
+    }
+    if (action != 'done') return; // 창을 그냥 내리면 아무것도 안 바뀜
+
+    setState(() {
+      for (final m in group.members) {
+        if (selected.contains(m) && !_people.contains(m)) _people.add(m);
+        if (!selected.contains(m) && m != kMe) _people.remove(m);
+      }
+    });
+  }
+
+  /// 그룹 창의 멤버 한 줄 (선택하면 배경색 + 체크)
+  Widget _buildMemberRow(String name, bool isSelected, VoidCallback onTap) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Material(
+        color: isSelected
+            ? AppColors.secondary.withOpacity(0.55)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+            child: Row(
+              children: [
+                PersonAvatar(name: name, size: 38),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(name,
+                      style: const TextStyle(
+                          fontSize: 15, fontWeight: FontWeight.w600)),
+                ),
+                Icon(
+                  isSelected
+                      ? Icons.check_circle
+                      : Icons.radio_button_unchecked,
+                  color: isSelected ? AppColors.text : AppColors.border,
+                  size: 24,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 이름 하나 입력 받는 창 (그룹 멤버 추가 등)
+  Future<String?> _askName({
+    required String title,
+    required String hint,
+    required String action,
+  }) async {
+    final controller = TextEditingController();
+    final input = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: 10,
+          decoration: InputDecoration(hintText: hint, counterText: ''),
+          onSubmitted: (v) => Navigator.pop(context, v),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('취소')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, controller.text),
+              child: Text(action)),
+        ],
+      ),
+    );
+    final name = input?.trim() ?? '';
+    return name.isEmpty ? null : name;
+  }
+
+  /// 그룹 카드를 꾹 누르거나 [그룹 관리]: [편집] [삭제] 메뉴
+  Future<void> _groupMenu(FavoriteGroup group) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text(group.name,
+                  style: const TextStyle(
+                      fontSize: 18, fontWeight: FontWeight.bold)),
+            ),
+            ListTile(
+              leading: const Icon(Icons.edit),
+              title: const Text('편집'),
+              subtitle: const Text('그룹 이름 바꾸기'),
+              onTap: () => Navigator.pop(sheetContext, 'edit'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline, color: Colors.red),
+              title: const Text('삭제', style: TextStyle(color: Colors.red)),
+              onTap: () => Navigator.pop(sheetContext, 'delete'),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+
+    if (!mounted) return;
+    if (action == 'edit') await _renameGroup(group);
+    if (action == 'delete') await _deleteGroup(group);
+  }
+
+  /// 그룹 이름 바꾸기
+  Future<void> _renameGroup(FavoriteGroup group) async {
+    final controller = TextEditingController(text: group.name);
+    final input = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('그룹 이름 변경'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: 10,
+          decoration: const InputDecoration(hintText: '새 그룹 이름'),
+          onSubmitted: (v) => Navigator.pop(context, v),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('취소')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, controller.text),
+              child: const Text('변경')),
+        ],
+      ),
+    );
+
+    final newName = input?.trim() ?? '';
+    if (newName.isEmpty || newName == group.name) return;
+    if (_groups.any((g) => g.name == newName)) {
+      _showSnack('"$newName" 그룹이 이미 있어요');
+      return;
+    }
+    final index = _groups.indexOf(group);
+    if (index == -1) return;
+    setState(() {
+      _groups[index] = FavoriteGroup(name: newName, members: group.members);
+    });
+    await _storage.saveGroups(_groups);
+    _showSnack('그룹 이름을 "$newName"(으)로 바꿨어요');
+  }
+
+  /// 그룹 삭제 (꾹 누른 메뉴에서 호출)
   Future<void> _deleteGroup(FavoriteGroup group) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -229,6 +585,64 @@ class _PeopleScreenState extends State<PeopleScreen> {
     );
   }
 
+  // ───────────── 내 이름 바꾸기 ─────────────
+
+  Future<void> _renameMe() async {
+    final oldName = kMe;
+    final controller = TextEditingController(text: oldName == '나' ? '' : oldName);
+    final input = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('내 이름'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('정산 메시지에 이 이름으로 나와요',
+                style: TextStyle(fontSize: 13, color: Colors.grey.shade600)),
+            const SizedBox(height: 8),
+            TextField(
+              controller: controller,
+              autofocus: true,
+              maxLength: 10,
+              decoration: const InputDecoration(hintText: '예: 홍길동'),
+              onSubmitted: (v) => Navigator.pop(context, v),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('취소')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, controller.text),
+              child: const Text('저장')),
+        ],
+      ),
+    );
+
+    final newName = input?.trim() ?? '';
+    if (newName.isEmpty || newName == oldName) return;
+    if (_people.contains(newName)) {
+      _showSnack('"$newName"은(는) 이미 목록에 있어요');
+      return;
+    }
+
+    await Me.save(newName);
+    setState(() {
+      final i = _people.indexOf(oldName);
+      if (i != -1) _people[i] = newName;
+    });
+    // 작성 중인 영수증에 지정된 이름도 같이 바꾸기
+    final draftItems = DraftStore.current?.items;
+    if (draftItems != null) {
+      for (final it in draftItems) {
+        if (it.assigned.remove(oldName)) it.assigned.add(newName);
+      }
+    }
+    _showSnack('내 이름을 "$newName"(으)로 바꿨어요');
+  }
+
   // ───────────── 기타 ─────────────
 
   void _showSnack(String message) {
@@ -254,182 +668,114 @@ class _PeopleScreenState extends State<PeopleScreen> {
 
   // ───────────── 화면 ─────────────
 
+  /// 이번 참여자 중에 이 그룹 멤버가 있으면 카드를 강조
+  bool _isGroupActive(FavoriteGroup g) => g.members.any(_people.contains);
+
   @override
   Widget build(BuildContext context) {
     final canProceed = _people.length >= 2;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('누구랑 정산할까요?',
-            style: TextStyle(fontWeight: FontWeight.bold)),
-      ),
       body: SafeArea(
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _buildGroupArea(),
-            _buildInputRow(),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
-              child: Text(
-                '함께하는 사람 ${_people.length}명',
-                style: TextStyle(
-                    color: Colors.grey.shade700, fontWeight: FontWeight.w600),
+            Expanded(
+              child: ListView(
+                controller: _scrollController,
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+                children: [
+                  const Text('누구와 정산할까요?',
+                      style: TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.text)),
+                  const SizedBox(height: 6),
+                  const Text('함께 결제한 사람들을 추가해 주세요.',
+                      style: TextStyle(fontSize: 14, color: AppColors.subText)),
+                  const SizedBox(height: 24),
+                  _buildGroupHeader(),
+                  const SizedBox(height: 8),
+                  _buildGroupGrid(),
+                  const SizedBox(height: 16),
+                  _buildInputRow(),
+                  const SizedBox(height: 24),
+                  Row(
+                    children: [
+                      const Text('정산 참여자',
+                          style: TextStyle(
+                              fontSize: 16, fontWeight: FontWeight.bold)),
+                      const SizedBox(width: 8),
+                      Text('${_people.length}명',
+                          style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                              color: AppColors.primary)),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  _buildPeopleCard(),
+                ],
               ),
             ),
-            Expanded(child: _buildPeopleList()), // 사람이 많으면 여기만 스크롤
-            _buildNextButton(canProceed), // 항상 하단 고정
+            _buildNextButton(canProceed),
           ],
         ),
       ),
     );
   }
 
-  /// 맨 위: 그룹이 없으면 안내 문구, 있으면 그룹 칩 (가로 스크롤)
-  Widget _buildGroupArea() {
+  /// "저장된 그룹" + [+ 그룹 만들기]
+  Widget _buildGroupHeader() {
+    return Row(
+      children: [
+        const Text('저장된 그룹',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        const Spacer(),
+        TextButton(
+          onPressed: _createAndOpenGroup,
+          style: TextButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            minimumSize: const Size(0, 32),
+          ),
+          child: const Text('+ 그룹 만들기'),
+        ),
+      ],
+    );
+  }
+
+  /// 저장된 그룹 카드 (가로 한 줄, 옆으로 밀기)
+  Widget _buildGroupGrid() {
     if (_groups.isEmpty) {
       return Container(
-        margin: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-        padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+        padding: const EdgeInsets.all(18),
         decoration: BoxDecoration(
-          color: const Color(0xFFFFF8E1),
-          borderRadius: BorderRadius.circular(12),
+          color: AppColors.card,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppColors.border),
         ),
-        child: Row(
-          children: [
-            const Icon(Icons.star_border, color: Colors.amber),
-            const SizedBox(width: 10),
-            const Expanded(
-              child: Text(
-                '즐겨찾기 그룹이 없어요.\n자주 정산하는 그룹을 만들어 보세요!',
-                style: TextStyle(fontSize: 13, height: 1.4),
-              ),
-            ),
-            TextButton(
-              onPressed: _createGroup,
-              child: const Text('그룹 생성'),
-            ),
-          ],
+        child: const Text(
+          '자주 같이 정산하는 사람들을 그룹으로 저장해 두면\n다음부터 한 번에 고를 수 있어요.',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 13, height: 1.5, color: AppColors.subText),
         ),
       );
     }
 
-    return SizedBox(
-      height: 52,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        children: [
-          for (final g in _groups)
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: GestureDetector(
-                onLongPress: () => _deleteGroup(g), // 길게 누르면 삭제
-                child: ActionChip(
-                  avatar: const Icon(Icons.star, size: 18, color: Colors.amber),
-                  label: Text('${g.name} (${g.members.length})'),
-                  onPressed: () => _applyGroup(g),
-                ),
-              ),
-            ),
-          ActionChip(
-            avatar: const Icon(Icons.add, size: 18),
-            label: const Text('그룹 생성'),
-            onPressed: _createGroup,
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// 이름 입력창 + 추가 버튼
-  Widget _buildInputRow() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-      child: Row(
-        children: [
-          Expanded(
-            child: TextField(
-              controller: _controller,
-              focusNode: _focusNode,
-              maxLength: 10,
-              textInputAction: TextInputAction.done,
-              onSubmitted: (_) => _addPerson(), // 키보드 엔터로 추가
-              decoration: InputDecoration(
-                hintText: '이름 입력',
-                counterText: '',
-                filled: true,
-                fillColor: Colors.white,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide.none,
-                ),
-                contentPadding:
-                const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          SizedBox(
-            height: 50,
-            child: FilledButton(
-              onPressed: _controller.text.trim().isEmpty ? null : _addPerson,
-              style: FilledButton.styleFrom(
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12)),
-              ),
-              child: const Text('추가'),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// 추가된 사람 목록
-  Widget _buildPeopleList() {
-    return ListView.builder(
-      controller: _scrollController,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      itemCount: _people.length,
-      itemBuilder: (context, i) {
-        final name = _people[i];
-        final isMe = name == kMe;
-        final inGroup = _isInAnyGroup(name);
-
-        return Card(
-          elevation: 0,
-          color: Colors.white,
-          margin: const EdgeInsets.symmetric(vertical: 4),
-          shape:
-          RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          child: ListTile(
-            leading: CircleAvatar(
-              backgroundColor: isMe
-                  ? Theme.of(context).colorScheme.primary
-                  : Theme.of(context).colorScheme.primaryContainer,
-              foregroundColor: isMe ? Colors.white : null,
-              child: Text(name.characters.first),
-            ),
-            title: Text(name,
-                style: const TextStyle(fontWeight: FontWeight.w600)),
-            trailing: isMe
-                ? const Text('본인', style: TextStyle(color: Colors.grey))
-                : Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(
-                  tooltip: '그룹에 넣기',
-                  icon: Icon(inGroup ? Icons.star : Icons.star_border,
-                      color: inGroup ? Colors.amber : Colors.grey),
-                  onPressed: () => _openGroupPicker(name),
-                ),
-                IconButton(
-                  tooltip: '삭제',
-                  icon: const Icon(Icons.close, color: Colors.grey),
-                  onPressed: () => _removePerson(name),
-                ),
-              ],
+    // 한 줄로 두고 옆으로 밀어서 보기 (그룹이 늘어나도 높이 그대로)
+    // 카드 너비를 화면의 약 2.3분의 1로 해서, 3번째 카드가 살짝 보여 밀 수 있다는 걸 알려줌
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final cardWidth = (constraints.maxWidth - 10) / 2.3;
+        return SizedBox(
+          height: 78,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            clipBehavior: Clip.none,
+            itemCount: _groups.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 10),
+            itemBuilder: (context, i) => SizedBox(
+              width: cardWidth,
+              child: _buildGroupCard(_groups[i]),
             ),
           ),
         );
@@ -437,23 +783,187 @@ class _PeopleScreenState extends State<PeopleScreen> {
     );
   }
 
-  /// 하단 고정 [다음] 버튼
+  /// 그룹 카드 하나. 탭: 멤버 고르기 / 꾹: 이름 변경·삭제
+  Widget _buildGroupCard(FavoriteGroup g) {
+    final active = _isGroupActive(g);
+    return Material(
+      color: active ? AppColors.secondary : AppColors.card,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () => _openGroup(g),
+        onLongPress: () => _groupMenu(g),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+                color: active ? Colors.transparent : AppColors.border),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.groups_outlined,
+                      size: 18, color: AppColors.primary),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(g.name,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 15, fontWeight: FontWeight.bold)),
+                  ),
+                  const Icon(Icons.chevron_right,
+                      size: 20, color: AppColors.primary),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text('멤버 ${g.members.length}명',
+                  style:
+                  const TextStyle(fontSize: 13, color: AppColors.subText)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 참여자 이름 입력 + [+ 추가]
+  Widget _buildInputRow() {
+    final enabled = _controller.text.trim().isNotEmpty;
+    return Row(
+      children: [
+        Expanded(
+          child: TextField(
+            controller: _controller,
+            focusNode: _focusNode,
+            maxLength: 10,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => _addPerson(), // 키보드 엔터로 추가
+            decoration: const InputDecoration(
+              hintText: '참여자 이름 입력',
+              counterText: '',
+              contentPadding:
+              EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        SizedBox(
+          height: 52,
+          child: FilledButton(
+            onPressed: enabled ? _addPerson : null,
+            child: const Text('+ 추가'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 정산 참여자 목록 (흰 카드 하나에 줄로 구분)
+  Widget _buildPeopleCard() {
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.card,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        children: [
+          for (var i = 0; i < _people.length; i++) ...[
+            if (i > 0)
+              const Divider(height: 1, indent: 16, endIndent: 16),
+            _buildPersonRow(_people[i]),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPersonRow(String name) {
+    final isMe = name == kMe;
+    final inGroup = _isInAnyGroup(name);
+
+    return InkWell(
+      onTap: isMe ? _renameMe : null, // 내 줄을 누르면 이름 바꾸기
+      borderRadius: BorderRadius.circular(14),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
+        child: Row(
+          children: [
+            PersonAvatar(name: name, isMe: isMe),
+            const SizedBox(width: 12),
+            Flexible(
+              child: Text(name,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 15, fontWeight: FontWeight.bold)),
+            ),
+            if (isMe && name != '나') ...[
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: AppColors.secondary,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: const Text('나',
+                    style: TextStyle(fontSize: 11, color: AppColors.primary)),
+              ),
+            ],
+            const Spacer(),
+            if (isMe)
+              IconButton(
+                tooltip: '내 이름 바꾸기',
+                onPressed: _renameMe,
+                icon: const Icon(Icons.edit_outlined,
+                    size: 18, color: AppColors.subText),
+              )
+            else ...[
+              IconButton(
+                tooltip: '그룹에 넣기',
+                onPressed: () => _openGroupPicker(name),
+                icon: Icon(
+                  inGroup ? Icons.star_rounded : Icons.star_border_rounded,
+                  color: Colors.amber.shade600,
+                ),
+              ),
+              IconButton(
+                tooltip: '삭제',
+                onPressed: () => _removePerson(name),
+                icon: const Icon(Icons.close,
+                    size: 20, color: AppColors.subText),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 하단 고정 [N명으로 정산하기 →]
   Widget _buildNextButton(bool enabled) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
       child: SizedBox(
         width: double.infinity,
-        height: 54,
+        height: 56,
         child: FilledButton(
           onPressed: enabled ? _goNext : null,
-          style: FilledButton.styleFrom(
-            shape:
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          ),
-          child: Text(
-            enabled ? '다음' : '함께할 사람을 1명 이상 추가해 주세요',
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-          ),
+          child: enabled
+              ? Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('${_people.length}명으로 정산하기',
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.bold)),
+              const SizedBox(width: 6),
+              const Icon(Icons.arrow_forward, size: 18),
+            ],
+          )
+              : const Text('함께할 사람을 추가해 주세요',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
         ),
       ),
     );
